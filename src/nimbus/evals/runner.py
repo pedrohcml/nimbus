@@ -92,7 +92,7 @@ async def run_case(
             graph = await build_agent_graph(
                 llm=llm,
                 tools=McpTools(client),
-                system_prompt=lambda: build_system_prompt(now),
+                system_prompt=lambda specialist: build_system_prompt(now, specialist.sections),
             )
             known_ids: set[str] = set()
 

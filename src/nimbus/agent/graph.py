@@ -1,5 +1,4 @@
 import logging
-import operator
 import time
 import uuid
 from collections.abc import Callable
@@ -20,8 +19,9 @@ from nimbus.agent.confirmation import (
 )
 from nimbus.agent.language import conversation_language
 from nimbus.agent.llm import LLM
+from nimbus.agent.specialists import FULL, Specialist
 from nimbus.agent.tools import Tools
-from nimbus.agent.types import Message, ToolCall, message_from_dict, message_to_dict
+from nimbus.agent.types import Message, ToolCall, ToolSpec, message_from_dict, message_to_dict
 
 StopReason = Literal["final_answer", "max_steps", "needs_verification"]
 
@@ -52,32 +52,62 @@ class AgentResult:
     trace: list[dict[str, Any]]
 
 
+def merge_by_id(left: list[dict[str, Any]], right: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen = {item["id"] for item in left}
+    return left + [item for item in right if item["id"] not in seen]
+
+
 class AgentState(TypedDict):
-    messages: Annotated[list[dict[str, Any]], operator.add]
-    trace: Annotated[list[dict[str, Any]], operator.add]
+    messages: Annotated[list[dict[str, Any]], merge_by_id]
+    trace: Annotated[list[dict[str, Any]], merge_by_id]
     turn_id: str
     steps: int
     approved: bool | None
     confirmation_reply: str
 
 
+class ConversationState(AgentState, total=False):
+    specialist: str
+
+
 async def build_agent_graph(
     *,
     llm: LLM,
     tools: Tools,
-    system_prompt: Callable[[], str],
+    system_prompt: Callable[[Specialist], str],
     max_steps: int = 6,
     checkpointer: BaseCheckpointSaver | None = None,
 ):
     specs = await tools.specs()
-    tool_names = {spec.name for spec in specs}
+    full = _specialist_graph(
+        FULL, llm=llm, tools=tools, specs=specs, system_prompt=system_prompt, max_steps=max_steps
+    )
+
+    builder = StateGraph(ConversationState)
+    builder.add_node(FULL.name, full)
+    builder.add_edge(START, FULL.name)
+    builder.add_edge(FULL.name, END)
+    return builder.compile(checkpointer=checkpointer or InMemorySaver())
+
+
+def _specialist_graph(
+    specialist: Specialist,
+    *,
+    llm: LLM,
+    tools: Tools,
+    specs: list[ToolSpec],
+    system_prompt: Callable[[Specialist], str],
+    max_steps: int,
+):
+    allowed = [spec for spec in specs if specialist.allows(spec.name)]
+    tool_names = {spec.name for spec in allowed}
 
     async def agent(state: AgentState) -> dict[str, Any]:
         step = state["steps"] + 1
-        messages = [Message(role="system", content=system_prompt())]
+        messages = [Message(role="system", content=system_prompt(specialist))]
         messages += [message_from_dict(m) for m in state["messages"]]
         started = time.perf_counter()
-        response = await llm.complete(messages, specs)
+        response = await llm.complete(messages, allowed)
         reply = Message(role="assistant", content=response.text, tool_calls=response.tool_calls)
         event = _event(
             state["turn_id"],
@@ -88,7 +118,7 @@ async def build_agent_graph(
             tool_calls=[asdict(c) for c in response.tool_calls],
             elapsed_ms=_elapsed_ms(started),
         )
-        return {"messages": [message_to_dict(reply)], "trace": [event], "steps": step}
+        return {"messages": [_stored(reply)], "trace": [event], "steps": step}
 
     async def run_tools(state: AgentState) -> dict[str, Any]:
         last = message_from_dict(state["messages"][-1])
@@ -96,7 +126,7 @@ async def build_agent_graph(
         declined = False
         for tool_call in last.tool_calls:
             started = time.perf_counter()
-            if tool_call.name in SENSITIVE_TOOLS and not state.get("approved"):
+            if _needs_confirmation(tool_call.name, tool_names) and not state.get("approved"):
                 reply_text = state.get("confirmation_reply", "")
                 text = CANCELLED if is_rejection(reply_text) else NOT_CONFIRMED
                 is_error = True
@@ -117,10 +147,10 @@ async def build_agent_graph(
                 )
             )
             reply = Message(role="tool", content=text, tool_call_id=tool_call.id, is_error=is_error)
-            new_messages.append(message_to_dict(reply))
+            new_messages.append(_stored(reply))
         if declined and state.get("confirmation_reply"):
             customer = Message(role="user", content=state["confirmation_reply"])
-            new_messages.append(message_to_dict(customer))
+            new_messages.append(_stored(customer))
         return {
             "messages": new_messages,
             "trace": events,
@@ -130,7 +160,7 @@ async def build_agent_graph(
 
     async def confirm(state: AgentState) -> dict[str, Any]:
         last = message_from_dict(state["messages"][-1])
-        sensitive = [c for c in last.tool_calls if c.name in SENSITIVE_TOOLS]
+        sensitive = [c for c in last.tool_calls if _needs_confirmation(c.name, tool_names)]
         user_texts = [m["content"] for m in state["messages"] if m["role"] == "user"]
         language = conversation_language(user_texts)
         question = await confirmation_question(sensitive, tools, language)
@@ -170,13 +200,13 @@ async def build_agent_graph(
             steps=state["steps"],
             answer=FALLBACK_ANSWER,
         )
-        return {"messages": [message_to_dict(reply)], "trace": [event]}
+        return {"messages": [_stored(reply)], "trace": [event]}
 
     def after_agent(state: AgentState) -> str:
         calls = state["messages"][-1]["tool_calls"]
         if not calls:
             return "finish"
-        if any(call["name"] in SENSITIVE_TOOLS for call in calls):
+        if any(_needs_confirmation(call["name"], tool_names) for call in calls):
             return "confirm"
         return "tools"
 
@@ -197,31 +227,29 @@ async def build_agent_graph(
     builder.add_edge("finish", END)
     builder.add_edge("give_up", END)
     builder.add_edge("confirm", "tools")
-    return builder.compile(checkpointer=checkpointer or InMemorySaver())
+    return builder.compile()
 
 
 async def run_graph_turn(graph, *, thread_id: str, user_text: str) -> AgentResult:
-
     config = {"configurable": {"thread_id": thread_id}}
-    user = Message(role="user", content=user_text)
     snapshot = await graph.aget_state(config)
     paused = any(task.interrupts for task in snapshot.tasks)
 
     if paused:
-        turn_id = snapshot.values["turn_id"]
-        before = len(snapshot.values["trace"])
-        start = _event(
-            turn_id, snapshot.values["steps"], "turn_start", user_text=user_text, resumed=True
-        )
+        before = await _latest_values(graph, config)
+        turn_id = before["turn_id"]
+        seen = {event["id"] for event in before["trace"]}
+        start = _event(turn_id, before["steps"], "turn_start", user_text=user_text, resumed=True)
         state = await graph.ainvoke(Command(resume=user_text), config)
-        trace = [start] + state["trace"][before:]
     else:
         turn_id = uuid.uuid4().hex[:12]
+        seen = set()
+        start = _event(turn_id, 0, "turn_start", user_text=user_text)
         user = Message(role="user", content=user_text)
         state = await graph.ainvoke(
             {
-                "messages": [message_to_dict(user)],
-                "trace": [_event(turn_id, 0, "turn_start", user_text=user_text)],
+                "messages": [_stored(user)],
+                "trace": [start],
                 "turn_id": turn_id,
                 "steps": 0,
                 "approved": None,
@@ -229,23 +257,35 @@ async def run_graph_turn(graph, *, thread_id: str, user_text: str) -> AgentResul
             },
             config,
         )
-        trace = [event for event in state["trace"] if event["turn_id"] == turn_id]
 
-    messages = [message_from_dict(m) for m in state["messages"]]
+    values = await _latest_values(graph, config) if "__interrupt__" in state else state
+    trace = [e for e in values["trace"] if e["turn_id"] == turn_id and e["id"] not in seen]
+    if paused:
+        trace = [start] + trace
+    messages = [message_from_dict(m) for m in values["messages"]]
+
     if "__interrupt__" in state:
         question = state["__interrupt__"][0].value["question"]
         end = _event(
             turn_id,
-            state["steps"],
+            values["steps"],
             "turn_end",
             stop_reason="needs_confirmation",
-            steps=state["steps"],
+            steps=values["steps"],
             answer=question,
         )
-        return AgentResult(question, messages, "needs_confirmation", state["steps"], trace + [end])
+        return AgentResult(question, messages, "needs_confirmation", values["steps"], trace + [end])
 
     end = trace[-1]
     return AgentResult(end["answer"], messages, end["stop_reason"], end["steps"], trace)
+
+
+async def _latest_values(graph, config: dict[str, Any]) -> dict[str, Any]:
+    snapshot = await graph.aget_state(config, subgraphs=True)
+    for task in snapshot.tasks:
+        if task.interrupts and task.state is not None:
+            return task.state.values
+    return snapshot.values
 
 
 async def _execute(tools: Tools, tool_names: set[str], call: ToolCall) -> tuple[str, bool]:
@@ -259,8 +299,17 @@ async def _execute(tools: Tools, tool_names: set[str], call: ToolCall) -> tuple[
         return "The tool failed unexpectedly. Do not retry it. Offer to escalate.", True
 
 
+def _needs_confirmation(tool: str, allowed: set[str]) -> bool:
+    return tool in SENSITIVE_TOOLS and tool in allowed
+
+
+def _stored(message: Message) -> dict[str, Any]:
+    return {**message_to_dict(message), "id": uuid.uuid4().hex}
+
+
 def _event(turn_id: str, step: int, event_type: str, **data: Any) -> dict[str, Any]:
     return {
+        "id": uuid.uuid4().hex,
         "ts": datetime.now(UTC).isoformat(),
         "turn_id": turn_id,
         "step": step,

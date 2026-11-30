@@ -33,7 +33,9 @@ async def main() -> None:
         graph = await build_agent_graph(
             llm=llm,
             tools=McpTools(client),
-            system_prompt=lambda: build_system_prompt(datetime.now(UTC)),
+            system_prompt=lambda specialist: build_system_prompt(
+                datetime.now(UTC), specialist.sections
+            ),
         )
         print(
             f"Nimbus ({agent_model()}, reasoning {reasoning_effort}, "

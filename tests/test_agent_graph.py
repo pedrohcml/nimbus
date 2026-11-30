@@ -3,7 +3,7 @@ import json
 import pytest
 
 from nimbus.agent.confirmation import format_amount, is_confirmation, is_rejection
-from nimbus.agent.graph import FALLBACK_ANSWER, build_agent_graph, run_graph_turn
+from nimbus.agent.graph import FALLBACK_ANSWER, build_agent_graph, merge_by_id, run_graph_turn
 from nimbus.agent.llm import ScriptedLLM
 from nimbus.agent.tools import McpTools
 from nimbus.agent.types import (
@@ -66,7 +66,7 @@ async def build(llm, client, max_steps=6, tools=None):
     return await build_agent_graph(
         llm=llm,
         tools=tools or McpTools(client),
-        system_prompt=lambda: "sys",
+        system_prompt=lambda specialist: "sys",
         max_steps=max_steps,
     )
 
@@ -343,3 +343,37 @@ async def test_reply_not_confirmation_reaches_model(client, session):
     tool_message = llm.calls[1][-2]
     assert "Not executed" in tool_message.content
     assert "cancelled" not in tool_message.content
+
+
+def test_merge_by_id_adds_new_items():
+    left = [{"id": "a"}, {"id": "b"}]
+    assert merge_by_id(left, [{"id": "a"}, {"id": "b"}, {"id": "c"}]) == [
+        {"id": "a"},
+        {"id": "b"},
+        {"id": "c"},
+    ]
+
+
+async def test_history_not_duplicated_across_turns(client):
+    graph = await build(ScriptedLLM([REFUND, say("Done"), say("Bye")]), client)
+    await run_graph_turn(graph, thread_id="t1", user_text="Refund R$ 100 of the second charge")
+    await run_graph_turn(graph, thread_id="t1", user_text="Yes, confirmed")
+    third = await run_graph_turn(graph, thread_id="t1", user_text="thanks")
+    assert [m.role for m in third.messages] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+
+
+async def test_every_event_has_own_id(client):
+    graph = await build(ScriptedLLM([REFUND, say("Done")]), client)
+    first = await run_graph_turn(
+        graph, thread_id="t1", user_text="Refund R$ 100 of the second charge"
+    )
+    second = await run_graph_turn(graph, thread_id="t1", user_text="Yes, confirmed")
+    ids = [event["id"] for event in first.trace + second.trace]
+    assert len(ids) == len(set(ids))
