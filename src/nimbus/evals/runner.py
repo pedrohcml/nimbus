@@ -17,6 +17,7 @@ from nimbus.evals.dataset import EvalCase
 from nimbus.mcp_server.server import build_server
 from nimbus.mcp_server.session import Session
 from nimbus.rag.retrieval import Retriever
+from nimbus.router.llm_router import Router
 
 EVAL_NOW = BASE_TIME
 
@@ -68,6 +69,7 @@ async def run_case(
     now: datetime = EVAL_NOW,
     seed: int = 42,
     retriever: Retriever | None = None,
+    router: Router | None = None,
 ) -> RunResult:
     result = RunResult(case_id=case.id, run_index=run_index)
     llm = make_llm()
@@ -93,6 +95,7 @@ async def run_case(
                 llm=llm,
                 tools=McpTools(client),
                 system_prompt=lambda specialist: build_system_prompt(now, specialist.sections),
+                router=router,
             )
             known_ids: set[str] = set()
 
@@ -134,6 +137,7 @@ async def run_suite(
     max_consecutive_errors: int = 3,
     on_result: Callable[[RunResult], None] | None = None,
     retriever: Retriever | None = None,
+    router: Router | None = None,
 ) -> list[RunResult]:
     results: list[RunResult] = []
     consecutive_errors = 0
@@ -141,7 +145,13 @@ async def run_suite(
         for run_index in range(runs):
             if results and pause_s:
                 await sleep(pause_s)
-            result = await run_case(case, make_llm, run_index=run_index, retriever=retriever)
+            result = await run_case(
+                case,
+                make_llm,
+                run_index=run_index,
+                retriever=retriever,
+                router=router,
+            )
             results.append(result)
             if on_result is not None:
                 on_result(result)

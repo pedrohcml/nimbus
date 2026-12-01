@@ -5,6 +5,8 @@ from nimbus.agent.types import LLMResponse, ToolCall
 from nimbus.backend.seed import TX_DUPLICATE_B, TX_WITHDRAWAL_CONFIRMING
 from nimbus.evals.dataset import DbCheck, EvalCase, Turn, TurnExpect
 from nimbus.evals.runner import run_case, run_suite
+from nimbus.router.intents import Intent
+from nimbus.router.llm_router import RouteResult
 
 pytestmark = pytest.mark.anyio
 
@@ -145,3 +147,35 @@ async def test_suit_stops_after_consecutive_errors(monkeypatch):
     monkeypatch.setattr("nimbus.evals.runner.sleep", fake_sleep)
     await run_suite(many(2), lambda: ScriptedLLM([say("Hi")]), runs=1, pause_s=1.5)
     assert pauses == [1.5]
+
+
+class FakeRouter:
+    def __init__(self, intent):
+        self.intent = intent
+
+    async def route(self, text):
+        return RouteResult(self.intent, 0, 0)
+
+
+async def test_router_used_when_given():
+    def script():
+        return ScriptedLLM(
+            [use("get_transaction", transaction_id=TX_WITHDRAWAL_CONFIRMING), say("Confirming")]
+        )
+
+    result = await run_case(case(LOOKUP), script, router=FakeRouter(Intent.TRANSACTION_STATUS))
+
+    assert result.status == "passed"
+    [route] = [e for e in result.turns[0].trace if e["type"] == "route"]
+    assert route["specialist"] == "transactions"
+
+
+async def test_without_router_no_route_event():
+    def script():
+        return ScriptedLLM(
+            [use("get_transaction", transaction_id=TX_WITHDRAWAL_CONFIRMING), say("Confirming")]
+        )
+
+    result = await run_case(case(LOOKUP), script)
+
+    assert [e for e in result.turns[0].trace if e["type"] == "route"] == []
