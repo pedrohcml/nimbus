@@ -39,3 +39,7 @@ def sampling_options() -> dict[str, float | int]:
     if value := os.environ.get("NIMBUS_SEED"):
         options["seed"] = int(value)
     return options
+
+
+def specialists_enabled() -> bool:
+    return (os.environ.get("NIMBUS_SPECIALISTS") or "").lower() in {"1", "true", "on", "yes"}

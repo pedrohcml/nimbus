@@ -7,6 +7,7 @@ from nimbus.agent.settings import (
     router_model,
     router_reasoning_effort,
     sampling_options,
+    specialists_enabled,
 )
 
 
@@ -19,6 +20,7 @@ def clean_env(monkeypatch):
         "NIMBUS_ROUTER_REASONING_EFFORT",
         "NIMBUS_SEED",
         "OLLAMA_BASE_URL",
+        "NIMBUS_SPECIALISTS",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -64,3 +66,13 @@ def test_router_settings_can_be_changed(monkeypatch):
     monkeypatch.setenv("NIMBUS_ROUTER_REASONING_EFFORT", "medium")
     assert router_model() == "gemma4:26b"
     assert router_reasoning_effort() == "medium"
+
+
+def test_specialists_off_by_default():
+    assert specialists_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["1", "true", "on", "yes", "TRUE"])
+def test_specialists_can_be_activated(monkeypatch, value):
+    monkeypatch.setenv("NIMBUS_SPECIALISTS", value)
+    assert specialists_enabled() is True
