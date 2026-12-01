@@ -104,7 +104,8 @@ async def build_agent_graph(
         except RouterError as error:
             chosen, details = FULL, {"error": str(error)}
         else:
-            chosen, details = next_specialist(active, result.intent), {"intent": result.intent}
+            chosen = next_specialist(active, result.intent)
+            details = {"intent": result.intent.value}
         event = _event(
             state["turn_id"],
             0,
