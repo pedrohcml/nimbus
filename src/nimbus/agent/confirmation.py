@@ -14,6 +14,11 @@ _YES = re.compile(
 
 _NO = re.compile(r"\b(no|not|don'?t|cancel\w*|não|nao|cancela\w*)\b", re.IGNORECASE)
 
+_HARMLESS = re.compile(
+    r"\b(no problem|no worries|não tem problema|nao tem problema|sem problema)\b",
+    re.IGNORECASE,
+)
+
 _DECIMALS = {"BTC": 8}
 
 _REASONS = {
@@ -50,11 +55,11 @@ _TEMPLATES = {
 
 
 def is_confirmation(reply: str) -> bool:
-    return bool(_YES.search(reply)) and not _NO.search(reply)
+    return bool(_YES.search(reply)) and not is_rejection(reply)
 
 
 def is_rejection(reply: str) -> bool:
-    return bool(_NO.search(reply))
+    return bool(_NO.search(_HARMLESS.sub("", reply)))
 
 
 def format_amount(amount_minor: int, asset: str, language: str) -> str:
