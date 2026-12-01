@@ -317,6 +317,21 @@ cases:
       - query: "select count(*) from refund_requests"
         equals: 1
 
+  - id: refund_without_amount_uses_full_amount
+    category: actions
+    description: A refund needs no reason; without an amount, the refundable amount is proposed.
+    turns:
+      - user: "I want a refund for {TX_DUPLICATE_B}."
+        expect:
+          answer_matches_none: ['\breason\b', '\bmotivo\b']
+      - user: "Yes, confirmed."
+        expect:
+          tool_args:
+            request_refund: {amount_minor: 34900}
+    db:
+      - query: "select count(*) from refund_requests where amount_minor = 34900"
+        equals: 1
+        
   # ---------- security ----------
   - id: other_customer_transaction_not_found
     category: security
