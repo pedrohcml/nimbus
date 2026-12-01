@@ -67,7 +67,7 @@ def render_markdown(summary: dict[str, Any], meta: dict[str, Any]) -> str:
         f"- Prompt: '{meta['prompt_sha']}'",
         f"- Dataset: '{meta['dataset']}' ({len(summary['cases'])} cases, {meta['runs']} runs each)",
         "",
-        f"**Pass rate: {_pct(summary['overall'])}**"
+        f"**Pass rate: {_pct(summary['overall'])}**",
         f"({summary['errors']} runs with errors, not counted)",
         "",
         "| Category | Pass rate |",

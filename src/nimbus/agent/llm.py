@@ -19,5 +19,5 @@ class ScriptedLLM:
         self.calls.append(list(messages))
         self.tools_seen.append(list(tools))
         if not self._responses:
-            raise AssertionError("ScriptedLLM ran out if responses")
+            raise AssertionError("ScriptedLLM ran out of responses")
         return self._responses.pop(0)

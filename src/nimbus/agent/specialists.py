@@ -7,7 +7,7 @@ from nimbus.router.intents import Intent
 
 @dataclass(frozen=True)
 class Specialist:
-    name: set
+    name: str
     intents: frozenset[Intent]
     tools: frozenset[str] | None
     sections: tuple[str, ...]

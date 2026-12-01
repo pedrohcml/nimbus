@@ -39,7 +39,7 @@ def _print_summary(summary: dict[str, Any]) -> None:
         )
     latency, tokens = summary["latency_ms"], summary["tokens"]
     print(
-        f"\nLatency p50 {latency['p50']:.0f} ms, p05 {latency['p95']:.0f} ms. "
+        f"\nLatency p50 {latency['p50']:.0f} ms, p95 {latency['p95']:.0f} ms. "
         f"Tokens in {tokens['input_mean']:.0f}, out {tokens['output_mean']:.1f}."
     )
 

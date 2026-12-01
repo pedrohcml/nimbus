@@ -70,7 +70,7 @@ def search_all(retriever: Retriever, cases: list[RetrievalCase]) -> list[list[Ch
     return [retriever.search(case.question, max(KS), case.as_of) for case in cases]
 
 
-def evaluate(retriever: Retriever, cases: list[RetrievalCase]) -> dict[str, float]:
+def evaluate(retriever: Retriever, cases: list[RetrievalCase]) -> list[dict[str, float]]:
     return [
         score_case(ranked, case)
         for ranked, case in zip(search_all(retriever, cases), cases, strict=True)

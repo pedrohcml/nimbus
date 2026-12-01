@@ -30,7 +30,7 @@ class ValidationError(ServiceError):
 
 
 class DisputeAlreadyExistsError(ServiceError):
-    """dispute already exisntant for this transaction"""
+    """dispute already existent for this transaction"""
 
 
 class IdempotencyConflictError(ServiceError):

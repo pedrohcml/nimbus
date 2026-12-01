@@ -38,7 +38,7 @@ async def main() -> None:
             ),
         )
         print(
-            f"Nimbus ({agent_model()}, reasoning {reasoning_effort}, "
+            f"Nimbus ({agent_model()}, reasoning {reasoning_effort()}, "
             f"{sampling_options() or 'default sampling'}). "
             f"Conversation {conversation_id}. Type 'exit' to quit."
         )
