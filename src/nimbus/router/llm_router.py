@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from openai import APIError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from nimbus.agent.ollama_llm import ollama_client
@@ -72,18 +73,21 @@ class LLMRouter:
         self._reasoning_effort = reasoning_effort
 
     async def route(self, text: str) -> RouteResult:
-        response = await self._client.chat.completions.create(
-            model=self._model,
-            messages=[
-                {"role": "system", "content": ROUTER_PROMPT},
-                {"role": "user", "content": text},
-            ],
-            response_format={
-                "type": "json_schema",
-                "json_schema": {"name": "route", "strict": True, "schema": ROUTE_SCHEMA},
-            },
-            reasoning_effort=self._reasoning_effort,
-        )
+        try:
+            response = await self._client.chat.completions.create(
+                model=self._model,
+                messages=[
+                    {"role": "system", "content": ROUTER_PROMPT},
+                    {"role": "user", "content": text},
+                ],
+                response_format={
+                    "type": "json_schema",
+                    "json_schema": {"name": "route", "strict": True, "schema": ROUTE_SCHEMA},
+                },
+                reasoning_effort=self._reasoning_effort,
+            )
+        except APIError as error:
+            raise RouterError(f"router unavailable: {error}") from error
         content = response.choices[0].message.content or ""
         try:
             decision = RouteDecision.model_validate_json(content)
