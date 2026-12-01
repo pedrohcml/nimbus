@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -59,6 +59,10 @@ class RouteResult:
     intent: Intent
     input_tokens: int
     output_tokens: int
+
+
+class Router(Protocol):
+    async def route(self, text: str) -> RouteResult: ...
 
 
 class LLMRouter:

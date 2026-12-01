@@ -19,9 +19,16 @@ from nimbus.agent.confirmation import (
 )
 from nimbus.agent.language import conversation_language
 from nimbus.agent.llm import LLM
-from nimbus.agent.specialists import FULL, Specialist
+from nimbus.agent.specialists import (
+    FULL,
+    SPECIALISTS,
+    Specialist,
+    keeps_context,
+    next_specialist,
+)
 from nimbus.agent.tools import Tools
 from nimbus.agent.types import Message, ToolCall, ToolSpec, message_from_dict, message_to_dict
+from nimbus.router.llm_router import Router, RouterError
 
 StopReason = Literal["final_answer", "max_steps", "needs_verification"]
 
@@ -77,16 +84,55 @@ async def build_agent_graph(
     system_prompt: Callable[[Specialist], str],
     max_steps: int = 6,
     checkpointer: BaseCheckpointSaver | None = None,
+    router: Router | None = None,
 ):
     specs = await tools.specs()
-    full = _specialist_graph(
-        FULL, llm=llm, tools=tools, specs=specs, system_prompt=system_prompt, max_steps=max_steps
-    )
+    specialists = [FULL, *SPECIALISTS.values()] if router else [FULL]
+
+    async def route(state: ConversationState) -> dict[str, Any]:
+        if router is None:
+            return {"specialist": FULL.name}
+        active = state.get("specialist")
+        text = state["messages"][-1]["content"]
+        if keeps_context(active, text):
+            event = _event(state["turn_id"], 0, "route", specialist=active, kept=True)
+            return {"specialist": active, "trace": [event]}
+
+        started = time.perf_counter()
+        try:
+            result = await router.route(text)
+        except RouterError as error:
+            chosen, details = FULL, {"error": str(error)}
+        else:
+            chosen, details = next_specialist(active, result.intent), {"intent": result.intent}
+        event = _event(
+            state["turn_id"],
+            0,
+            "route",
+            specialist=chosen.name,
+            kept=chosen.name == active,
+            elapsed_ms=_elapsed_ms(started),
+            **details,
+        )
+        return {"specialist": chosen.name, "trace": [event]}
 
     builder = StateGraph(ConversationState)
-    builder.add_node(FULL.name, full)
-    builder.add_edge(START, FULL.name)
-    builder.add_edge(FULL.name, END)
+    builder.add_node("route", route)
+    for specialist in specialists:
+        subgraph = _specialist_graph(
+            specialist,
+            llm=llm,
+            tools=tools,
+            specs=specs,
+            system_prompt=system_prompt,
+            max_steps=max_steps,
+        )
+        builder.add_node(specialist.name, subgraph)
+        builder.add_edge(specialist.name, END)
+    builder.add_edge(START, "route")
+    builder.add_conditional_edges(
+        "route", lambda state: state["specialist"], [s.name for s in specialists]
+    )
     return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
 

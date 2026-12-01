@@ -4,17 +4,13 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass
 from statistics import fmean
-from typing import Any, Protocol
+from typing import Any
 
 from nimbus.router.intents import Intent, IntentExample
-from nimbus.router.llm_router import RouterError, RouteResult
+from nimbus.router.llm_router import Router, RouterError
 from nimbus.router.metrics import accuracy, class_scores, macro_f1
 
 WARMUP_TEXT = "hello"
-
-
-class Router(Protocol):
-    async def route(self, text: str) -> RouteResult: ...
 
 
 @dataclass(frozen=True)
