@@ -15,14 +15,12 @@ from nimbus.agent.settings import (
     agent_model,
     reasoning_effort,
     sampling_options,
-    specialists_enabled,
 )
 from nimbus.agent.tools import McpTools
 from nimbus.agent.trace import write_trace
 from nimbus.mcp_server.config import session_from_env
 from nimbus.mcp_server.server import build_server
 from nimbus.rag.pinecone_store import policy_retriever
-from nimbus.router.llm_router import build_router
 
 EXIT_WORDS = {"exit", "quit"}
 
@@ -39,14 +37,10 @@ async def main() -> None:
         graph = await build_agent_graph(
             llm=llm,
             tools=McpTools(client),
-            system_prompt=lambda specialist: build_system_prompt(
-                datetime.now(UTC), specialist.sections
-            ),
-            router=build_router() if specialists_enabled() else None,
+            system_prompt=lambda: build_system_prompt(datetime.now(UTC)),
         )
         print(
             f"Nimbus ({agent_model()}, reasoning {reasoning_effort()}, "
-            f"Specialists {'on' if specialists_enabled() else 'off'}"
             f"{sampling_options() or 'default sampling'}). "
             f"Conversation {conversation_id}. Type 'exit' to quit."
         )

@@ -8,7 +8,10 @@ from nimbus.backend.seed import TX_DUPLICATE_B
 from nimbus.router.intents import Intent
 from nimbus.router.llm_router import RouterError, RouteResult
 
-pytestmark = pytest.mark.anyio
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skip(reason="specialists removed from graph."),
+]
 
 REFUND = LLMResponse(
     tool_calls=[

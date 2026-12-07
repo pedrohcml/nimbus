@@ -36,7 +36,7 @@ async def build(llm, client, guard):
     return await build_agent_graph(
         llm=llm,
         tools=McpTools(client),
-        system_prompt=lambda specialist: "sys",
+        system_prompt=lambda: "sys",
         guard=guard,
     )
 

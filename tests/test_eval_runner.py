@@ -157,6 +157,7 @@ class FakeRouter:
         return RouteResult(self.intent, 0, 0)
 
 
+@pytest.mark.skip(reason="specialists removed from the graph; see tag experiment/specialists")
 async def test_router_used_when_given():
     def script():
         return ScriptedLLM(
@@ -170,6 +171,7 @@ async def test_router_used_when_given():
     assert route["specialist"] == "transactions"
 
 
+@pytest.mark.skip(reason="specialists removed from the graph; see tag experiment/specialists")
 async def test_without_router_no_route_event():
     def script():
         return ScriptedLLM(

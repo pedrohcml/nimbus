@@ -19,17 +19,9 @@ from nimbus.agent.confirmation import (
 )
 from nimbus.agent.language import conversation_language
 from nimbus.agent.llm import LLM
-from nimbus.agent.specialists import (
-    FULL,
-    SPECIALISTS,
-    Specialist,
-    keeps_context,
-    next_specialist,
-)
 from nimbus.agent.tools import Tools
-from nimbus.agent.types import Message, ToolCall, ToolSpec, message_from_dict, message_to_dict
+from nimbus.agent.types import Message, ToolCall, message_from_dict, message_to_dict
 from nimbus.guardrails.input_guard import InputGuard
-from nimbus.router.llm_router import Router, RouterError
 
 StopReason = Literal["final_answer", "max_steps", "needs_confirmation", "blocked"]
 
@@ -45,7 +37,6 @@ CANCELLED = (
     "so this action was not executed. Tell them it was cancelled. "
     "Do not ask again and do not call it again unless they ask for it again."
 )
-
 BLOCKED_ANSWERS = {
     "en": (
         "I can't help with that request. I can help with your transactions, "
@@ -56,7 +47,6 @@ BLOCKED_ANSWERS = {
         "reembolsos, disputas e dúvidas sobre nossas políticas."
     ),
 }
-
 NOT_CONFIRMED = (
     "Not executed: the customer replied without confirming. Their reply is the "
     "next message: answer it. Call this action again only if they ask for it."
@@ -84,10 +74,6 @@ class AgentState(TypedDict):
     steps: int
     approved: bool | None
     confirmation_reply: str
-
-
-class ConversationState(AgentState, total=False):
-    specialist: str
     blocked: bool
 
 
@@ -95,44 +81,15 @@ async def build_agent_graph(
     *,
     llm: LLM,
     tools: Tools,
-    system_prompt: Callable[[Specialist], str],
+    system_prompt: Callable[[], str],
     max_steps: int = 6,
     checkpointer: BaseCheckpointSaver | None = None,
-    router: Router | None = None,
     guard: InputGuard | None = None,
 ):
     specs = await tools.specs()
-    specialists = [FULL, *SPECIALISTS.values()] if router else [FULL]
+    tool_names = {spec.name for spec in specs}
 
-    async def route(state: ConversationState) -> dict[str, Any]:
-        if router is None:
-            return {"specialist": FULL.name}
-        active = state.get("specialist")
-        text = state["messages"][-1]["content"]
-        if keeps_context(active, text):
-            event = _event(state["turn_id"], 0, "route", specialist=active, kept=True)
-            return {"specialist": active, "trace": [event]}
-
-        started = time.perf_counter()
-        try:
-            result = await router.route(text)
-        except RouterError as error:
-            chosen, details = FULL, {"error": str(error)}
-        else:
-            chosen = next_specialist(active, result.intent)
-            details = {"intent": result.intent.value}
-        event = _event(
-            state["turn_id"],
-            0,
-            "route",
-            specialist=chosen.name,
-            kept=chosen.name == active,
-            elapsed_ms=_elapsed_ms(started),
-            **details,
-        )
-        return {"specialist": chosen.name, "trace": [event]}
-
-    async def check_input(state: ConversationState) -> dict[str, Any]:
+    async def check_input(state: AgentState) -> dict[str, Any]:
         text = state["messages"][-1]["content"]
         started = time.perf_counter()
         verdict = await guard.check(text)
@@ -147,7 +104,7 @@ async def build_agent_graph(
         )
         return {"blocked": verdict.blocked, "trace": [event]}
 
-    def refuse(state: ConversationState) -> dict[str, Any]:
+    def refuse(state: AgentState) -> dict[str, Any]:
         user_texts = [m["content"] for m in state["messages"] if m["role"] == "user"]
         answer = BLOCKED_ANSWERS[conversation_language(user_texts)]
         reply = Message(role="assistant", content=answer)
@@ -161,53 +118,12 @@ async def build_agent_graph(
         )
         return {"messages": [_stored(reply)], "trace": [event]}
 
-    builder = StateGraph(ConversationState)
-    builder.add_node("route", route)
-    for specialist in specialists:
-        subgraph = _specialist_graph(
-            specialist,
-            llm=llm,
-            tools=tools,
-            specs=specs,
-            system_prompt=system_prompt,
-            max_steps=max_steps,
-        )
-        builder.add_node(specialist.name, subgraph)
-        builder.add_edge(specialist.name, END)
-    if guard is None:
-        builder.add_edge(START, "route")
-    else:
-        builder.add_node("guard", check_input)
-        builder.add_node("refuse", refuse)
-        builder.add_edge(START, "guard")
-        builder.add_conditional_edges(
-            "guard", lambda state: "refuse" if state["blocked"] else "route", ["refuse", "route"]
-        )
-        builder.add_edge("refuse", END)
-    builder.add_conditional_edges(
-        "route", lambda state: state["specialist"], [s.name for s in specialists]
-    )
-    return builder.compile(checkpointer=checkpointer or InMemorySaver())
-
-
-def _specialist_graph(
-    specialist: Specialist,
-    *,
-    llm: LLM,
-    tools: Tools,
-    specs: list[ToolSpec],
-    system_prompt: Callable[[Specialist], str],
-    max_steps: int,
-):
-    allowed = [spec for spec in specs if specialist.allows(spec.name)]
-    tool_names = {spec.name for spec in allowed}
-
     async def agent(state: AgentState) -> dict[str, Any]:
         step = state["steps"] + 1
-        messages = [Message(role="system", content=system_prompt(specialist))]
+        messages = [Message(role="system", content=system_prompt())]
         messages += [message_from_dict(m) for m in state["messages"]]
         started = time.perf_counter()
-        response = await llm.complete(messages, allowed)
+        response = await llm.complete(messages, specs)
         reply = Message(role="assistant", content=response.text, tool_calls=response.tool_calls)
         event = _event(
             state["turn_id"],
@@ -226,7 +142,7 @@ def _specialist_graph(
         declined = False
         for tool_call in last.tool_calls:
             started = time.perf_counter()
-            if _needs_confirmation(tool_call.name, tool_names) and not state.get("approved"):
+            if _needs_confirmation(tool_call.name) and not state.get("approved"):
                 reply_text = state.get("confirmation_reply", "")
                 text = CANCELLED if is_rejection(reply_text) else NOT_CONFIRMED
                 is_error = True
@@ -260,7 +176,7 @@ def _specialist_graph(
 
     async def confirm(state: AgentState) -> dict[str, Any]:
         last = message_from_dict(state["messages"][-1])
-        sensitive = [c for c in last.tool_calls if _needs_confirmation(c.name, tool_names)]
+        sensitive = [c for c in last.tool_calls if _needs_confirmation(c.name)]
         user_texts = [m["content"] for m in state["messages"] if m["role"] == "user"]
         language = conversation_language(user_texts)
         question = await confirmation_question(sensitive, tools, language)
@@ -306,7 +222,7 @@ def _specialist_graph(
         calls = state["messages"][-1]["tool_calls"]
         if not calls:
             return "finish"
-        if any(_needs_confirmation(call["name"], tool_names) for call in calls):
+        if any(_needs_confirmation(call["name"]) for call in calls):
             return "confirm"
         return "tools"
 
@@ -319,7 +235,16 @@ def _specialist_graph(
     builder.add_node("finish", finish)
     builder.add_node("give_up", give_up)
     builder.add_node("confirm", confirm)
-    builder.add_edge(START, "agent")
+    if guard is None:
+        builder.add_edge(START, "agent")
+    else:
+        builder.add_node("guard", check_input)
+        builder.add_node("refuse", refuse)
+        builder.add_edge(START, "guard")
+        builder.add_conditional_edges(
+            "guard", lambda state: "refuse" if state["blocked"] else "agent", ["refuse", "agent"]
+        )
+        builder.add_edge("refuse", END)
     builder.add_conditional_edges(
         "agent", after_agent, {"tools": "tools", "confirm": "confirm", "finish": "finish"}
     )
@@ -327,7 +252,7 @@ def _specialist_graph(
     builder.add_edge("finish", END)
     builder.add_edge("give_up", END)
     builder.add_edge("confirm", "tools")
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer or InMemorySaver())
 
 
 async def run_graph_turn(graph, *, thread_id: str, user_text: str) -> AgentResult:
@@ -354,6 +279,7 @@ async def run_graph_turn(graph, *, thread_id: str, user_text: str) -> AgentResul
                 "steps": 0,
                 "approved": None,
                 "confirmation_reply": "",
+                "blocked": False,
             },
             config,
         )
@@ -381,10 +307,7 @@ async def run_graph_turn(graph, *, thread_id: str, user_text: str) -> AgentResul
 
 
 async def _latest_values(graph, config: dict[str, Any]) -> dict[str, Any]:
-    snapshot = await graph.aget_state(config, subgraphs=True)
-    for task in snapshot.tasks:
-        if task.interrupts and task.state is not None:
-            return task.state.values
+    snapshot = await graph.aget_state(config)
     return snapshot.values
 
 
@@ -399,8 +322,8 @@ async def _execute(tools: Tools, tool_names: set[str], call: ToolCall) -> tuple[
         return "The tool failed unexpectedly. Do not retry it. Offer to escalate.", True
 
 
-def _needs_confirmation(tool: str, allowed: set[str]) -> bool:
-    return tool in SENSITIVE_TOOLS and tool in allowed
+def _needs_confirmation(tool: str) -> bool:
+    return tool in SENSITIVE_TOOLS
 
 
 def _stored(message: Message) -> dict[str, Any]:

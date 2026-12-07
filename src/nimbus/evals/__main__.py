@@ -8,12 +8,11 @@ from dotenv import load_dotenv
 
 from nimbus.agent.ollama_llm import OllamaLLM, ollama_client
 from nimbus.agent.prompts import build_system_prompt
-from nimbus.agent.settings import agent_model, reasoning_effort, router_model, sampling_options
+from nimbus.agent.settings import agent_model, reasoning_effort, sampling_options
 from nimbus.evals.dataset import EvalCase, load_dataset
 from nimbus.evals.report import pass_rate, write_report
 from nimbus.evals.runner import EVAL_NOW, RunResult, run_suite
 from nimbus.rag.pinecone_store import policy_retriever
-from nimbus.router.llm_router import build_router
 
 
 def _show(result: RunResult) -> None:
@@ -25,9 +24,7 @@ def _show(result: RunResult) -> None:
     print(line)
 
 
-async def _run(
-    cases: list[EvalCase], model: str, runs: int, pause_s: float, specialists: bool
-) -> list[RunResult]:
+async def _run(cases: list[EvalCase], model: str, runs: int, pause_s: float) -> list[RunResult]:
     client = ollama_client()
 
     def make_llm() -> OllamaLLM:
@@ -40,7 +37,6 @@ async def _run(
         pause_s=pause_s,
         on_result=_show,
         retriever=policy_retriever(),
-        router=build_router() if specialists else None,
     )
 
 
@@ -52,9 +48,6 @@ def main() -> None:
     parser.add_argument("--category", action="append", help="run only this category (repeatable)")
     parser.add_argument("--out", default="evals/reports")
     parser.add_argument("--pause", type=float, default=0.0, help="seconds to wait between runs")
-    parser.add_argument(
-        "--specialists", action="store_true", help="route each message to a specialist"
-    )
     args = parser.parse_args()
 
     load_dotenv()
@@ -67,7 +60,7 @@ def main() -> None:
         raise SystemExit("No cases selected.")
 
     started = datetime.now(UTC)
-    results = anyio.run(_run, cases, agent_model(), args.runs, args.pause, args.specialists)
+    results = anyio.run(_run, cases, agent_model(), args.runs, args.pause)
 
     meta = {
         "started_at": started.isoformat(timespec="seconds"),
@@ -76,8 +69,6 @@ def main() -> None:
         "dataset": args.dataset,
         "runs": args.runs,
         "reasoning_effort": reasoning_effort(),
-        "specialists": args.specialists,
-        "router_model": router_model() if args.specialists else None,
         "sampling": sampling_options(),
     }
     md_path, _ = write_report(

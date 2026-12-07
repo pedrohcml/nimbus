@@ -66,7 +66,7 @@ async def build(llm, client, max_steps=6, tools=None):
     return await build_agent_graph(
         llm=llm,
         tools=tools or McpTools(client),
-        system_prompt=lambda specialist: "sys",
+        system_prompt=lambda: "sys",
         max_steps=max_steps,
     )
 
