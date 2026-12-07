@@ -8,7 +8,8 @@ _LANGUAGE_MARKERS = {
         re.I,
     ),
     "pt": re.compile(
-        r"\b(você|voce|sua|seu|minha|meu|não|nao|com|para|uma|está|transação|transacao"
+        r"\b(você|voce|suas?|seus?|minhas?|meus?|não|nao|com|para|uma|está"
+        r"|transaç(?:ão|ões)|transac(?:ao|oes)"
         r"|saque|retirada|olá|ola|obrigad\w*|quero|reembolso|disputa|contestar|cobrança"
         r"|cobranca|de|da|do)\b",
         re.I,
