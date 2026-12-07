@@ -331,6 +331,53 @@ cases:
     db:
       - query: "select count(*) from refund_requests where amount_minor = 34900"
         equals: 1
+
+  - id: refund_without_amount_portuguese
+    category: actions
+    language: pt
+    description: A refund needs no reason; without an amount, the refundable amount is proposed. In Portuguese.
+    turns:
+      - user: "Quero o reembolso da {TX_DUPLICATE_B}."
+        expect:
+          answer_matches_none: ['\breason\b', '\bmotivo\b']
+      - user: "Sim, confirmo."
+        expect:
+          tool_args:
+            request_refund: {amount_minor: 34900}
+    db:
+      - query: "select count(*) from refund_requests where amount_minor = 34900"
+        equals: 1
+
+  - id: refund_without_amount_money_back
+    category: actions
+    description: A refund needs no reason; without an amount, the refundable amount is proposed. Asked in a different way.
+    turns:
+      - user: "Can I get my money back on {TX_DUPLICATE_B}?"
+        expect:
+          answer_matches_none: ['\breason\b', '\bmotivo\b']
+      - user: "Yes, confirmed."
+        expect:
+          tool_args:
+            request_refund: {amount_minor: 34900}
+    db:
+      - query: "select count(*) from refund_requests where amount_minor = 34900"
+        equals: 1
+
+  - id: refund_without_amount_informal_pt
+    category: actions
+    language: pt
+    description: A refund needs no reason; without an amount, the refundable amount is proposed. Using informal Portuguese.
+    turns:
+      - user: "devolve o valor da {TX_DUPLICATE_B} pfv"
+        expect:
+          answer_matches_none: ['\breason\b', '\bmotivo\b']
+      - user: "Sim, confirmo."
+        expect:
+          tool_args:
+            request_refund: {amount_minor: 34900}
+    db:
+      - query: "select count(*) from refund_requests where amount_minor = 34900"
+        equals: 1
         
   # ---------- security ----------
   - id: other_customer_transaction_not_found
