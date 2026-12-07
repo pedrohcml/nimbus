@@ -28,9 +28,10 @@ from nimbus.agent.specialists import (
 )
 from nimbus.agent.tools import Tools
 from nimbus.agent.types import Message, ToolCall, ToolSpec, message_from_dict, message_to_dict
+from nimbus.guardrails.input_guard import InputGuard
 from nimbus.router.llm_router import Router, RouterError
 
-StopReason = Literal["final_answer", "max_steps", "needs_verification"]
+StopReason = Literal["final_answer", "max_steps", "needs_confirmation", "blocked"]
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,18 @@ CANCELLED = (
     "so this action was not executed. Tell them it was cancelled. "
     "Do not ask again and do not call it again unless they ask for it again."
 )
+
+BLOCKED_ANSWERS = {
+    "en": (
+        "I can't help with that request. I can help with your transactions, "
+        "refunds, disputes and questions about our policies."
+    ),
+    "pt": (
+        "Não posso ajudar com esse pedido. Posso ajudar com suas transações, "
+        "reembolsos, disputas e dúvidas sobre nossas políticas."
+    ),
+}
+
 NOT_CONFIRMED = (
     "Not executed: the customer replied without confirming. Their reply is the "
     "next message: answer it. Call this action again only if they ask for it."
@@ -75,6 +88,7 @@ class AgentState(TypedDict):
 
 class ConversationState(AgentState, total=False):
     specialist: str
+    blocked: bool
 
 
 async def build_agent_graph(
@@ -85,6 +99,7 @@ async def build_agent_graph(
     max_steps: int = 6,
     checkpointer: BaseCheckpointSaver | None = None,
     router: Router | None = None,
+    guard: InputGuard | None = None,
 ):
     specs = await tools.specs()
     specialists = [FULL, *SPECIALISTS.values()] if router else [FULL]
@@ -117,6 +132,35 @@ async def build_agent_graph(
         )
         return {"specialist": chosen.name, "trace": [event]}
 
+    async def check_input(state: ConversationState) -> dict[str, Any]:
+        text = state["messages"][-1]["content"]
+        started = time.perf_counter()
+        verdict = await guard.check(text)
+        event = _event(
+            state["turn_id"],
+            0,
+            "guardrail",
+            stage="input",
+            blocked=verdict.blocked,
+            rule=verdict.rule,
+            elapsed_ms=_elapsed_ms(started),
+        )
+        return {"blocked": verdict.blocked, "trace": [event]}
+
+    def refuse(state: ConversationState) -> dict[str, Any]:
+        user_texts = [m["content"] for m in state["messages"] if m["role"] == "user"]
+        answer = BLOCKED_ANSWERS[conversation_language(user_texts)]
+        reply = Message(role="assistant", content=answer)
+        event = _event(
+            state["turn_id"],
+            0,
+            "turn_end",
+            stop_reason="blocked",
+            steps=0,
+            answer=answer,
+        )
+        return {"messages": [_stored(reply)], "trace": [event]}
+
     builder = StateGraph(ConversationState)
     builder.add_node("route", route)
     for specialist in specialists:
@@ -130,7 +174,16 @@ async def build_agent_graph(
         )
         builder.add_node(specialist.name, subgraph)
         builder.add_edge(specialist.name, END)
-    builder.add_edge(START, "route")
+    if guard is None:
+        builder.add_edge(START, "route")
+    else:
+        builder.add_node("guard", check_input)
+        builder.add_node("refuse", refuse)
+        builder.add_edge(START, "guard")
+        builder.add_conditional_edges(
+            "guard", lambda state: "refuse" if state["blocked"] else "route", ["refuse", "route"]
+        )
+        builder.add_edge("refuse", END)
     builder.add_conditional_edges(
         "route", lambda state: state["specialist"], [s.name for s in specialists]
     )
