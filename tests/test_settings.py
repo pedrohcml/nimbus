@@ -2,6 +2,7 @@ import pytest
 
 from nimbus.agent.settings import (
     agent_model,
+    input_guard_enabled,
     ollama_base_url,
     reasoning_effort,
     router_model,
@@ -21,11 +22,12 @@ def clean_env(monkeypatch):
         "NIMBUS_SEED",
         "OLLAMA_BASE_URL",
         "NIMBUS_SPECIALISTS",
+        "NIMBUS_INPUT_GUARD",
     ):
         monkeypatch.delenv(name, raising=False)
 
 
-def default_model_is_gemma():
+def test_default_model_is_gemma():
     assert agent_model() == "gemma4:12b"
 
 
@@ -56,7 +58,7 @@ def test_seed_is_integer(monkeypatch):
     assert isinstance(seed, int)
 
 
-def test_router_defaults_to_local_gamma_without_reasoning():
+def test_router_defaults_to_local_gemma_without_reasoning():
     assert router_model() == "gemma4:12b"
     assert router_reasoning_effort() == "none"
 
@@ -76,3 +78,13 @@ def test_specialists_off_by_default():
 def test_specialists_can_be_activated(monkeypatch, value):
     monkeypatch.setenv("NIMBUS_SPECIALISTS", value)
     assert specialists_enabled() is True
+
+
+def test_input_guard_by_default():
+    assert input_guard_enabled() is True
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off", "no", "OFF"])
+def test_input_guard_can_be_turned_off(monkeypatch, value):
+    monkeypatch.setenv("NIMBUS_INPUT_GUARD", value)
+    assert input_guard_enabled() is False

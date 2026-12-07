@@ -117,6 +117,10 @@ def test_turn_waiting_confirmation_is_finished():
     assert run(trace=fake_trace(stop_reason="needs_confirmation"))["auto:finished"].passed
 
 
+def test_blocked_turn_is_finished():
+    assert run(trace=fake_trace(stop_reason="blocked"))["auto:finished"].passed
+
+
 def test_expected_portuguese_is_respected():
     result = by_name(
         check_turn(TurnExpect(), fake_trace(), "Olá! Você poderia me informar o ID?", set(), "pt")

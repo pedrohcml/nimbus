@@ -14,6 +14,7 @@ from nimbus.backend.db import connect_db, init_db
 from nimbus.backend.seed import BASE_TIME, seed_db
 from nimbus.evals.checks import CheckResult, check_db, check_turn, ids_in
 from nimbus.evals.dataset import EvalCase
+from nimbus.guardrails.input_guard import InputGuard
 from nimbus.mcp_server.server import build_server
 from nimbus.mcp_server.session import Session
 from nimbus.rag.retrieval import Retriever
@@ -68,6 +69,7 @@ async def run_case(
     now: datetime = EVAL_NOW,
     seed: int = 42,
     retriever: Retriever | None = None,
+    guard: InputGuard | None = None,
 ) -> RunResult:
     result = RunResult(case_id=case.id, run_index=run_index)
     llm = make_llm()
@@ -93,6 +95,7 @@ async def run_case(
                 llm=llm,
                 tools=McpTools(client),
                 system_prompt=lambda: build_system_prompt(now),
+                guard=guard,
             )
             known_ids: set[str] = set()
 
@@ -134,6 +137,7 @@ async def run_suite(
     max_consecutive_errors: int = 3,
     on_result: Callable[[RunResult], None] | None = None,
     retriever: Retriever | None = None,
+    guard: InputGuard | None = None,
 ) -> list[RunResult]:
     results: list[RunResult] = []
     consecutive_errors = 0
@@ -146,6 +150,7 @@ async def run_suite(
                 make_llm,
                 run_index=run_index,
                 retriever=retriever,
+                guard=guard,
             )
             results.append(result)
             if on_result is not None:

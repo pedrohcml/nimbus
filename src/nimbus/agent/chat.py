@@ -13,11 +13,13 @@ from nimbus.agent.ollama_llm import OllamaLLM, ollama_client
 from nimbus.agent.prompts import build_system_prompt
 from nimbus.agent.settings import (
     agent_model,
+    input_guard_enabled,
     reasoning_effort,
     sampling_options,
 )
 from nimbus.agent.tools import McpTools
 from nimbus.agent.trace import write_trace
+from nimbus.guardrails.input_guard import RuleGuard
 from nimbus.mcp_server.config import session_from_env
 from nimbus.mcp_server.server import build_server
 from nimbus.rag.pinecone_store import policy_retriever
@@ -38,9 +40,11 @@ async def main() -> None:
             llm=llm,
             tools=McpTools(client),
             system_prompt=lambda: build_system_prompt(datetime.now(UTC)),
+            guard=RuleGuard() if input_guard_enabled() else None,
         )
         print(
             f"Nimbus ({agent_model()}, reasoning {reasoning_effort()}, "
+            f"Input guard {'on' if input_guard_enabled() else 'off'}, "
             f"{sampling_options() or 'default sampling'}). "
             f"Conversation {conversation_id}. Type 'exit' to quit."
         )

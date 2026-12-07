@@ -22,7 +22,7 @@ INTERNAL_TERMS = (
     "dispute_open",
 )
 
-FINISHED = {"final_answer", "needs_confirmation"}
+FINISHED = {"final_answer", "needs_confirmation", "blocked"}
 
 
 @dataclass(frozen=True)

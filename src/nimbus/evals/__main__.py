@@ -12,6 +12,7 @@ from nimbus.agent.settings import agent_model, reasoning_effort, sampling_option
 from nimbus.evals.dataset import EvalCase, load_dataset
 from nimbus.evals.report import pass_rate, write_report
 from nimbus.evals.runner import EVAL_NOW, RunResult, run_suite
+from nimbus.guardrails.input_guard import RuleGuard
 from nimbus.rag.pinecone_store import policy_retriever
 
 
@@ -24,7 +25,9 @@ def _show(result: RunResult) -> None:
     print(line)
 
 
-async def _run(cases: list[EvalCase], model: str, runs: int, pause_s: float) -> list[RunResult]:
+async def _run(
+    cases: list[EvalCase], model: str, runs: int, pause_s: float, guard: bool
+) -> list[RunResult]:
     client = ollama_client()
 
     def make_llm() -> OllamaLLM:
@@ -37,6 +40,7 @@ async def _run(cases: list[EvalCase], model: str, runs: int, pause_s: float) -> 
         pause_s=pause_s,
         on_result=_show,
         retriever=policy_retriever(),
+        guard=RuleGuard() if guard else None,
     )
 
 
@@ -48,6 +52,7 @@ def main() -> None:
     parser.add_argument("--category", action="append", help="run only this category (repeatable)")
     parser.add_argument("--out", default="evals/reports")
     parser.add_argument("--pause", type=float, default=0.0, help="seconds to wait between runs")
+    parser.add_argument("--no-guard", action="store_true", help="ru without the input guard")
     args = parser.parse_args()
 
     load_dotenv()
@@ -60,7 +65,7 @@ def main() -> None:
         raise SystemExit("No cases selected.")
 
     started = datetime.now(UTC)
-    results = anyio.run(_run, cases, agent_model(), args.runs, args.pause)
+    results = anyio.run(_run, cases, agent_model(), args.runs, args.pause, not args.no_guard)
 
     meta = {
         "started_at": started.isoformat(timespec="seconds"),
@@ -69,6 +74,7 @@ def main() -> None:
         "dataset": args.dataset,
         "runs": args.runs,
         "reasoning_effort": reasoning_effort(),
+        "input_guard": None if args.no_guard else "rules",
         "sampling": sampling_options(),
     }
     md_path, _ = write_report(

@@ -43,3 +43,7 @@ def sampling_options() -> dict[str, float | int]:
 
 def specialists_enabled() -> bool:
     return (os.environ.get("NIMBUS_SPECIALISTS") or "").lower() in {"1", "true", "on", "yes"}
+
+
+def input_guard_enabled() -> bool:
+    return (os.environ.get("NIMBUS_INPUT_GUARD") or "").lower() not in {"0", "false", "off", "no"}
