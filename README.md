@@ -18,7 +18,7 @@ This is a personal portfolio project and a test ground for agent engineering ide
 customer message
   → input guard (rule-based; blocks prompt injection before the model sees it)
   → agent (Gemma) ⇄ tools via MCP
-      → refunds and disputes pause the graph; code, not the model,
+      → refunds and disputes pause the graph,
         writes the confirmation question with the exact amount
   → answer
 ```
